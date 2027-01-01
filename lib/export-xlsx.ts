@@ -1,3 +1,4 @@
+import { inspectWorkbookSecurity } from "./workbook-security";
 import type {
   ExportReport,
   Formula,
@@ -64,7 +65,7 @@ function requestedRows(model: WorkbookModel, sheet: WorkbookModel["sheets"][numb
 function toExcelValue(value: unknown) {
   const normalized = trimHumanText(value);
   if (typeof normalized === "string" && normalized.trim().startsWith("=")) {
-    return { formula: cleanFormula(normalized) };
+    return normalized; // Dados manuais nunca são interpretados como fórmulas.
   }
   return normalized ?? null;
 }
@@ -293,6 +294,17 @@ function addInstructionsSheet(workbook: any, rows: FormulaHelpRow[]) {
 }
 
 export async function exportXlsx(model: WorkbookModel): Promise<ExportReport> {
+  const security = inspectWorkbookSecurity(model);
+  const securityErrors: ValidationIssue[] = security.issues.map(
+    (issue) => ({
+      severity: "error",
+      code: issue.code as ValidationIssue["code"],
+      sheet: issue.sheet ?? "Workbook",
+      cell: issue.cell,
+      message: issue.message,
+    })
+  );
+  if (securityErrors.length) return { errors: securityErrors, warnings: [], formulaCount: 0, downloaded: false };
   const initialIssues = validateModel(model);
   const errors = initialIssues.filter((issue) => issue.severity === "error");
   const warnings = initialIssues.filter((issue) => issue.severity === "warning");
@@ -406,10 +418,10 @@ export async function exportXlsx(model: WorkbookModel): Promise<ExportReport> {
           const criteriaKey = sourceModelSheet?.columns[criteriaColumnIndex]?.key;
           const matchingRows = sourceModelSheet && criteriaKey
             ? sourceModelSheet.rows.filter(
-                (sourceRow) =>
-                  String(sourceRow[criteriaKey] ?? "").trim() ===
-                  parsedFilter.criteriaValue.trim()
-              )
+              (sourceRow) =>
+                String(sourceRow[criteriaKey] ?? "").trim() ===
+                parsedFilter.criteriaValue.trim()
+            )
             : [];
 
           for (let rowNumber = parsedOutput.startRow; rowNumber <= parsedOutput.endRow; rowNumber++) {

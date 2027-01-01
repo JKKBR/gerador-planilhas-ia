@@ -77,7 +77,7 @@ export const sheetSchema = z
       .min(0)
       .max(5000)
       .optional(),
-    columns: z.array(columnSchema).min(1).max(20),
+    columns: z.array(columnSchema).min(1).max(40),
     rows: z
       .array(z.record(z.string(), cellValueSchema))
       .max(15),

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { inspectWorkbookSecurity } from "@/lib/workbook-security";
 import {
   formatWorkbookValidationErrors,
   validateWorkbook,
@@ -192,7 +193,7 @@ FORMATO OBRIGATÓRIO:
 REGRAS:
 - Tipos: text, number, currency, date, status.
 - inputMode: manual ou calculated.
-- Máximo: 8 abas, 20 colunas, 15 linhas de exemplo, 5000 linhas preparadas.
+- Máximo: 8 abas, 40 colunas, 15 linhas de exemplo, 5000 linhas preparadas.
 - preparedRows é a capacidade de linhas de dados, sem contar o cabeçalho.
 - Defina preparedRows explicitamente em toda aba de entrada ou resumo repetitivo.
 - Use mode=fill para fórmulas repetidas por linha. Use {row} em toda referência relativa.
@@ -251,7 +252,7 @@ if (!validation.success) {
       details: details.slice(0, 10),
     },
     {
-      status: 502,
+      status: 422,
     }
   );
 }
@@ -278,6 +279,8 @@ const validatedWorkbook =
 const workbook = normalizeWorkbook(
   validatedWorkbook
 );
+    const security = inspectWorkbookSecurity(workbook);
+    if (!security.approved) return NextResponse.json({ error: "A estrutura contém fórmulas não permitidas.", code: "WORKBOOK_SECURITY_REJECTED", stage: "formula", details: security.issues.slice(0, 20).map(i => `${i.sheet || "Workbook"}${i.cell ? ` ${i.cell}` : ""}: ${i.code} - ${i.message}`) }, { status: 422 });
     const warnings = workbookWarnings(workbook);
     return NextResponse.json({
       workbook,
