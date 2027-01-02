@@ -1,3 +1,27 @@
+// CONTEXTUAL_INSTRUCTIONS_V1: textos conforme os recursos realmente gerados.
+function contextualInstructionTexts(rows: Array<{ type: string }>): [string, string] {
+  const dynamic = rows.some(row => /din[aâ]mic|filter/i.test(row.type));
+  const linked = rows.some(row => /v[ií]nculo|link/i.test(row.type));
+  if (dynamic && linked) return [
+    'Esta planilha possui vínculos automáticos entre abas e fórmulas dinâmicas. Consulte as orientações abaixo para cada tipo.',
+    'Vínculos: altere os dados na aba de origem e recalcule. Fórmulas dinâmicas: limpe a área de saída antes de inserir a fórmula na célula inicial; não arraste.',
+  ];
+  if (dynamic) return [
+    'Esta planilha possui fórmulas dinâmicas. As expressões abaixo são referências para uso em versões compatíveis do Excel.',
+    'Para inserir uma fórmula dinâmica, limpe a área de saída, selecione apenas a célula inicial e pressione Enter. Não arraste.',
+  ];
+  if (linked) return [
+    'Esta planilha utiliza vínculos automáticos entre abas. Os valores das colunas vinculadas são consultados pela chave do registro.',
+    'Altere os dados na aba de origem e mantenha os códigos únicos. O Excel atualizará as consultas após o recálculo; não substitua as fórmulas vinculadas.',
+  ];
+  return [
+    'Esta aba documenta as fórmulas e regras utilizadas na planilha.',
+    'Consulte a coluna de destino, a finalidade e as instruções específicas de cada regra antes de fazer alterações.',
+  ];
+}
+
+import { planWorkbookLinks } from "./workbook-link-plan";
+import { buildLinkFormula } from "./workbook-links";
 import { inspectWorkbookSecurity } from "./workbook-security";
 import type {
   ExportReport,
@@ -250,13 +274,13 @@ function addInstructionsSheet(workbook: any, rows: FormulaHelpRow[]) {
   worksheet.getRow(1).height = 28;
 
   worksheet.mergeCells("A2:H2");
-  worksheet.getCell("A2").value = "A planilha usa fórmulas tradicionais para listar todos os registros filtrados. As fórmulas FILTER originais são mantidas abaixo apenas como referência para inserção manual em versões compatíveis do Excel.";
+  worksheet.getCell("A2").value = contextualInstructionTexts(rows)[0];
   worksheet.getCell("A2").alignment = { wrapText: true, vertical: "middle" };
   worksheet.getCell("A2").fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFFF3CD" } };
   worksheet.getRow(2).height = 44;
 
   worksheet.mergeCells("A3:H3");
-  worksheet.getCell("A3").value = "Se optar pela fórmula dinâmica: limpe todo o intervalo de saída, clique apenas na célula inicial, cole a fórmula pela barra de fórmulas e pressione Enter. Não arraste a fórmula.";
+  worksheet.getCell("A3").value = contextualInstructionTexts(rows)[1];
   worksheet.getCell("A3").alignment = { wrapText: true, vertical: "middle" };
   worksheet.getCell("A3").fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE2E8F0" } };
   worksheet.getRow(3).height = 40;
@@ -275,8 +299,8 @@ function addInstructionsSheet(workbook: any, rows: FormulaHelpRow[]) {
       item.target,
       item.type,
       item.purpose,
-      `'=${localizeInstructionFormulaPtBr(item.originalFormula)}`,
-      `'=${item.automaticFormula}`,
+      `=${localizeInstructionFormulaPtBr(item.originalFormula)}`,
+      `=${item.automaticFormula}`,
       item.steps,
       item.expected,
     ]);
@@ -294,6 +318,16 @@ function addInstructionsSheet(workbook: any, rows: FormulaHelpRow[]) {
 }
 
 export async function exportXlsx(model: WorkbookModel): Promise<ExportReport> {
+  // ETAPA_3_2_LINKS: planejar e bloquear conflitos antes de escrever o arquivo.
+  const linkPlan = planWorkbookLinks(model);
+  const linkErrors = linkPlan.issues.filter(issue => issue.severity === "error").map(issue => ({
+    severity: "error" as const,
+    code: "UNSUPPORTED_FORMULA" as const,
+    sheet: issue.sheet,
+    message: issue.code + ": " + issue.message,
+  }));
+  if (linkErrors.length) return { errors: linkErrors, warnings: [], formulaCount: 0, downloaded: false };
+
   const security = inspectWorkbookSecurity(model);
   const securityErrors: ValidationIssue[] = security.issues.map(
     (issue) => ({
@@ -308,6 +342,9 @@ export async function exportXlsx(model: WorkbookModel): Promise<ExportReport> {
   const initialIssues = validateModel(model);
   const errors = initialIssues.filter((issue) => issue.severity === "error");
   const warnings = initialIssues.filter((issue) => issue.severity === "warning");
+  for (const issue of linkPlan.issues.filter(issue => issue.severity === "warning")) {
+    warnings.push({ severity: "warning", code: "UNSUPPORTED_FORMULA", sheet: issue.sheet, message: issue.code + ": " + issue.message });
+  }
   if (errors.length) return { errors, warnings, formulaCount: 0, downloaded: false };
 
   const ExcelJS = (await import("exceljs")).default;
@@ -348,6 +385,30 @@ export async function exportXlsx(model: WorkbookModel): Promise<ExportReport> {
       worksheet.addRow(sheet.columns.map((column) => toExcelValue(sourceRow[column.key])));
     }
 
+    // ETAPA_3_2_LINKS: somente colunas calculadas, sem valores fixos.
+    for (const item of linkPlan.items.filter(item => item.sheetId === sheet.id)) {
+      const link = sheet.links?.find(link => link.targetColumnKey === item.targetColumnKey);
+      if (!link) continue;
+      const column = worksheet.getColumn(item.targetColumnIndex);
+      for (let rowNumber = item.fromRow; rowNumber <= item.toRow; rowNumber++) {
+        const expression = buildLinkFormula(model, sheet.id, link, rowNumber);
+        const cell = worksheet.getRow(rowNumber).getCell(item.targetColumnIndex);
+        cell.value = { formula: expression };
+        cell.font = { color: { argb: "FF008000" } };
+        formulaCount++;
+      }
+      const startCell = column.letter + item.fromRow;
+      helpRows.push({
+        targetSheet: sheet.name,
+        target: startCell + ":" + column.letter + item.toRow,
+        type: "Vinculo por chave",
+        purpose: "Consultar " + link.sourceColumnKey + " na aba de origem usando " + link.sourceKeyColumn + ".",
+        originalFormula: item.formulaAtFirstRow,
+        automaticFormula: item.formulaAtFirstRow,
+        steps: "A coluna e atualizada apos recalculo do Excel. Mantenha a chave de busca preenchida e unica na origem.",
+        expected: "Os valores da aba de origem devem ser refletidos na aba de destino.",
+      });
+    }
     const fillFormulas = (sheet.formulas ?? []).filter((formula) => formulaMode(formula) === "fill") as Extract<Formula, { mode?: "fill" }>[];
     const formulaKeys = new Set(fillFormulas.map((formula) => formula.key));
     const totalDataRows = Math.max(sheet.rows.length, requestedRows(model, sheet));

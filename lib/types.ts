@@ -1,3 +1,4 @@
+import type { SheetLink } from "./workbook-links";
 export type CellValue = string | number | boolean | null;
 export type ColumnType = "text" | "number" | "currency" | "date" | "status";
 export type InputMode = "manual" | "calculated";
@@ -36,6 +37,7 @@ export type Sheet = {
   columns: Column[];
   rows: Record<string, CellValue>[];
   formulas?: Formula[];
+  links?: SheetLink[];
 };
 
 export type WorkbookModel = {

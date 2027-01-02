@@ -129,4 +129,14 @@ describe("isReservedSheetName", () => {
     expect(isReservedSheetName("Equipamentos")).toBe(false);
     expect(isReservedSheetName("Resumo")).toBe(false);
   });
+
+});
+it("remove prefixos técnicos das fórmulas de instrução", () => {
+  const result = localizeInstructionFormulaPtBr(
+    '_xlfn.XLOOKUP(A2,Produtos!A2:A11,Produtos!B2:B11,"")'
+  );
+
+  expect(result).toBe(
+    'PROCX(A2;Produtos!A2:A11;Produtos!B2:B11;"")'
+  );
 });
