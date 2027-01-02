@@ -1,4 +1,6 @@
+import { validateWorkbookLinks } from "@/lib/workbook-links";
 import { NextResponse } from "next/server";
+import { inspectWorkbookSecurity } from "@/lib/workbook-security";
 import {
   formatWorkbookValidationErrors,
   validateWorkbook,
@@ -192,7 +194,7 @@ FORMATO OBRIGATÓRIO:
 REGRAS:
 - Tipos: text, number, currency, date, status.
 - inputMode: manual ou calculated.
-- Máximo: 8 abas, 20 colunas, 15 linhas de exemplo, 5000 linhas preparadas.
+- Máximo: 8 abas, 40 colunas, 15 linhas de exemplo, 5000 linhas preparadas.
 - preparedRows é a capacidade de linhas de dados, sem contar o cabeçalho.
 - Defina preparedRows explicitamente em toda aba de entrada ou resumo repetitivo.
 - Use mode=fill para fórmulas repetidas por linha. Use {row} em toda referência relativa.
@@ -213,6 +215,11 @@ REGRAS:
 - Remova espaços extras de nomes, status, peças, gerações e critérios.
 - Se a planilha tiver resumos por peça/categoria, crie uma fórmula fill para cada coluna calculada até preparedRows+1.
 - Nunca crie uma aba chamada "Instruções e Fórmulas". Essa aba é criada exclusivamente pelo exportador.
+  - VÍNCULOS DECLARATIVOS (opcional): cada aba pode incluir links:[{targetColumnKey,sourceSheetId,sourceColumnKey,targetKeyColumn,sourceKeyColumn,onMissing:"blank"}].
+  - sourceSheetId deve corresponder ao id de outra aba deste workbook; todas as chaves devem existir nas respectivas colunas.
+  - Use links apenas para repetir dados de uma aba fonte por chave estável; a coluna destino deve ser calculated.
+  - Não gere fórmulas para esses vínculos. Não copie valores fixos para as colunas vinculadas.
+  - A coluna-chave da aba destino precisa estar preenchida. Não crie links externos, scripts ou URLs.
 `;
 
     const result = await callGeminiWithFallback(apiKey, prompt, process.env.GEMINI_MODEL || FALLBACK_MODELS[0]);
@@ -251,7 +258,7 @@ if (!validation.success) {
       details: details.slice(0, 10),
     },
     {
-      status: 502,
+      status: 422,
     }
   );
 }
@@ -278,7 +285,20 @@ const validatedWorkbook =
 const workbook = normalizeWorkbook(
   validatedWorkbook
 );
+    const security = inspectWorkbookSecurity(workbook);
+    if (!security.approved) return NextResponse.json({ error: "A estrutura contém fórmulas não permitidas.", code: "WORKBOOK_SECURITY_REJECTED", stage: "formula", details: security.issues.slice(0, 20).map(i => `${i.sheet || "Workbook"}${i.cell ? ` ${i.cell}` : ""}: ${i.code} - ${i.message}`) }, { status: 422 });
+    const linkIssues = validateWorkbookLinks(workbook);
+    const linkErrors = linkIssues.filter(issue => issue.severity === "error");
+    if (linkErrors.length) return NextResponse.json({
+      error: "A IA retornou vínculos entre abas inválidos.",
+      code: "WORKBOOK_LINKS_INVALID",
+      stage: "links",
+      details: linkErrors.slice(0, 20).map(issue =>
+        issue.sheet + ": " + issue.code + " - " + issue.message
+      ),
+    }, { status: 422 });
     const warnings = workbookWarnings(workbook);
+    warnings.push(...linkIssues.filter(issue => issue.severity === "warning").map(issue => issue.sheet + ": " + issue.code + " - " + issue.message));
     return NextResponse.json({
       workbook,
       warnings,

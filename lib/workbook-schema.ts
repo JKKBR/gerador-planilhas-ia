@@ -1,3 +1,4 @@
+import { sheetLinkSchema } from "./workbook-link-schema";
 import { z } from "zod";
 
 import { isReservedSheetName } from "./formula-utils";
@@ -77,11 +78,12 @@ export const sheetSchema = z
       .min(0)
       .max(5000)
       .optional(),
-    columns: z.array(columnSchema).min(1).max(20),
+    columns: z.array(columnSchema).min(1).max(40),
     rows: z
       .array(z.record(z.string(), cellValueSchema))
       .max(15),
     formulas: z.array(formulaSchema).max(100).optional(),
+    links: z.array(sheetLinkSchema).max(40).optional(),
   })
   .superRefine((sheet, context) => {
     if (isReservedSheetName(sheet.name)) {

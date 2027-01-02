@@ -96,6 +96,7 @@ export default function Home() {
       setMessage("Digite uma solicitação antes de enviar.");
       return;
     }
+    setApiErrorDetails([]);
 
     setLoading(true);
     setMessage("Enviando pedido para a IA...");
@@ -125,9 +126,19 @@ export default function Home() {
       }
 
       if (!response.ok) {
+        const details = Array.isArray(data.details)
+          ? data.details.map(String)
+          : [];
+
+        setApiErrorDetails([
+          `HTTP ${response.status}`,
+          `Código: ${data.code || "API_ERROR"}`,
+          ...details,
+        ].slice(0, 25));
+
         throw new Error(
           data.error ||
-            `Não foi possível gerar a planilha. HTTP ${response.status}.`
+          `Não foi possível gerar a planilha. HTTP ${response.status}.`
         );
       }
 
@@ -161,9 +172,8 @@ export default function Home() {
       setPendingBook(generatedBook);
       setMessage(
         data.warning ||
-          `Estrutura gerada com o modelo ${
-            data.model || "configurado"
-          }. Confira o entendimento antes de aplicar.`
+        `Estrutura gerada com o modelo ${data.model || "configurado"
+        }. Confira o entendimento antes de aplicar.`
       );
     } catch (error) {
       console.error("Erro ao gerar planilha:", error);
@@ -411,6 +421,29 @@ export default function Home() {
             </button>
           </div>
 
+          {apiErrorDetails.length > 0 && (
+            <div className="bubble" role="alert">
+              <strong>Detalhes do erro</strong>
+
+              <ul>
+                {apiErrorDetails.map((detail, index) => (
+                  <li key={index}>{detail}</li>
+                ))}
+              </ul>
+
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard.writeText(
+                    [message, ...apiErrorDetails].join("\n")
+                  );
+                }}
+              >
+                Copiar diagnóstico
+              </button>
+            </div>
+          )}
+
           <div className="conversation">
             <div className="bubble">
               Exemplo: “Crie um estoque de peças de informática, com entradas,
@@ -483,7 +516,7 @@ export default function Home() {
                       {sheet.columns.map((column) => (
                         <td key={column.key}>
                           {row[column.key] === null ||
-                          row[column.key] === undefined
+                            row[column.key] === undefined
                             ? ""
                             : String(row[column.key])}
                         </td>

@@ -39,7 +39,10 @@ export function normalizeText(value: string): string {
 export function localizeInstructionFormulaPtBr(
   expression: string
 ): string {
-  let localized = cleanFormula(expression);
+  let localized = cleanFormula(expression)
+    .replace(/_xlfn\./gi, "")
+    .replace(/_xlws\./gi, "");
+
 
   const translations: Array<[RegExp, string]> = [
     [/\bAVERAGEIFS\s*\(/gi, "MÉDIASES("],
